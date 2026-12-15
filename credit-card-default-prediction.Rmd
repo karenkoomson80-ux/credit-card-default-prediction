@@ -1,0 +1,288 @@
+---
+title: "Credit card default prediction"
+author: "Karen Adjoa Selasi Koomson"
+date: "`r Sys.Date()`"
+output:
+  word_document: default
+  html_document: default
+  pdf_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(tidyverse)
+library(tidymodels)
+library(skimr)
+library(readxl)
+```
+
+
+# 1. Introduction
+Credit card companies face significant financial risk when customers default on their payments. Understanding the factors that contribute to default can help financial institutions better manage credit risk and improve lending decisions.
+
+This project analyzes the Credit Card Default dataset from the UCI Machine Learning Repository, which contains information on 30,000 credit card clients, including demographic characteristics, credit limits, repayment history, bill statements, and payment behavior.
+
+The goal of this analysis is to identify key factors associated with credit card default and to develop predictive models that can estimate the likelihood of a customer defaulting on their credit card payment.
+
+The report begins with exploratory data analysis to investigate relationships between customer characteristics and default behavior. Two machine learning models are then developed to predict default risk and evaluated using ROC curves and AUC metrics.
+
+# 2. Data and Model
+
+## 2A Data
+The dataset contains 30,000 observations and 24 variables describing credit card clients. The response variable is default_payment_next_month, which indicates whether a client defaulted on their credit card payment in the following month.
+
+Predictor variables include demographic characteristics (SEX, EDUCATION, MARRIAGE, AGE), credit limit information, repayment history variables (PAY_0 to PAY_6), bill statement amounts (BILL_AMT1 to BILL_AMT6), and payment amounts (PAY_AMT1 to PAY_AMT6).
+```{r}
+
+set.seed(123)
+credit <- read_excel("Credit Card Data Set.xls", skip = 1)
+names(credit)
+credit <- credit %>%
+  rename(default_payment_next_month = `default payment next month`)
+
+# convert 
+credit <- credit %>%
+  mutate(
+    default_payment_next_month = factor(default_payment_next_month),
+    SEX = factor(SEX),
+    EDUCATION = factor(EDUCATION),
+    MARRIAGE = factor(MARRIAGE)
+  )
+#remove ID column
+credit <- credit %>%
+  select(-ID)
+
+names(credit)
+dim(credit)
+str(credit)
+head(credit)
+glimpse(credit)
+skim(credit)
+summary(credit)
+```
+
+
+## 2B Methods
+The analysis consists of two stages. First, exploratory data analysis is conducted to investigate relationships between credit card default and other variables in the dataset. Three research questions are explored using summary tables and graphical visualizations.
+
+Second, predictive models are developed to estimate the probability of default. The dataset is split into training and testing sets. Two classification algorithms, logistic regression and random forest, are implemented using the tidymodels framework. Model performance is evaluated using ROC curves and the area under the ROC curve (AUC).
+
+## 2C Analysis
+
+### Question 1: Is repayment history associated with credit card default?
+```{r}
+credit %>%
+  group_by(PAY_0, default_payment_next_month) %>%
+  summarise(count = n()) %>%
+  pivot_wider(names_from = default_payment_next_month,
+              values_from = count)
+
+ggplot(credit,
+       aes(x = factor(PAY_0),
+           fill = default_payment_next_month)) +
+  geom_bar(position = "fill") +
+  labs(
+    title = "Default Rate by Repayment Status",
+    x = "Repayment Status (PAY_0)",
+    y = "Proportion"
+  )
+```
+
+Answer :
+The analysis shows a strong relationship between repayment history and credit card default. Customers with on-time or early payments (PAY_0 ≤ 0) have a very low probability of defaulting on their credit card payment in the following month. In contrast, customers with delayed payments show a significantly higher default rate.
+
+The results from the summary table indicate that when repayment delays reach two months (PAY_0 = 2), the number of customers who default exceeds the number of customers who do not default. The visualization further confirms this pattern, showing that the proportion of defaulters is generally higher for delayed repayment, although the pattern is not monotonic.
+
+Overall, the findings suggest that repayment history is one of the most important indicators of credit card default risk. Customers who consistently delay their payments are much more likely to default compared to those who pay on time.
+
+### Question 2: Does credit limit influence the likelihood of default?
+
+```{r}
+ggplot(credit,
+       aes(x = default_payment_next_month,
+           y = LIMIT_BAL)) +
+  geom_boxplot() +
+  labs(
+    title = "Credit Limit Distribution by Default Status",
+    x = "Default Status",
+    y = "Credit Limit"
+  )
+```
+Answer: 
+The boxplot comparing credit limits between customers who default and those who do not shows that customers who default tend to have lower credit limits on average. The median credit limit for non-defaulting customers is higher than that of customers who default. Additionally, higher credit limits appear more frequently among customers who do not default. This suggests that customers with smaller credit limits may face greater financial constraints, which could increase the likelihood of credit card default.
+
+
+### Question 3: Are payment amounts related to credit card default?
+```{r}
+ggplot(credit,
+       aes(x = default_payment_next_month,
+           y = PAY_AMT1)) +
+  geom_boxplot() +
+  labs(
+    title = "Payment Amount vs Default",
+    x = "Default Status",
+    y = "Payment Amount"
+  )
+```
+Answer:
+The comparison of payment amounts between customers who default and those who do not suggests that payment behavior is related to credit card default risk. Customers who do not default generally make larger payment amounts, while customers who default tend to make smaller payments that are closer to zero. Additionally, larger payment amounts appear more frequently among non-defaulting customers. These results suggest that customers who make consistently small payments may face financial constraints, increasing the likelihood of default.
+
+
+## 2D. Results (machine learning)
+
+
+Split data
+```{r}
+set.seed(123)
+
+credit_split <- initial_split(
+  data = credit,
+  prop = 0.7,
+  strata = default_payment_next_month
+)
+
+credit_train <- training(credit_split)
+credit_test <- testing(credit_split)
+
+dim(credit_train)
+dim(credit_test)
+```
+
+
+Feature engineering recipe
+```{r}
+credit_recipe <- recipe(default_payment_next_month ~ ., data = credit_train) %>%
+  step_dummy(all_nominal_predictors()) %>%
+  step_zv(all_predictors()) %>%
+  step_normalize(all_numeric_predictors())
+
+credit_recipe
+
+```
+A feature engineering pipeline was constructed using the recipes package in the tidymodels framework. The pipeline converts categorical predictors into dummy variables, removes predictors with zero variance, and normalizes numeric predictors to ensure consistent scaling across variables. This preprocessing step ensures that the data is properly prepared before fitting machine learning models.
+
+Model 1 — Logistic Regression
+```{r}
+log_model <- logistic_reg() %>%
+  set_engine("glm") %>%
+  set_mode("classification")
+
+```
+```{r}
+#Build workflow
+log_workflow <- workflow() %>%
+  add_recipe(credit_recipe) %>%
+  add_model(log_model)
+```
+```{r}
+#fitting model
+log_fit <- fit(log_workflow, data = credit_train)
+```
+Results
+
+A logistic regression model was fitted using the tidymodels framework to predict the probability of credit card default. The model was trained using the training dataset and incorporated the preprocessing pipeline defined in the recipe. Logistic regression was selected as a baseline classification model due to its interpretability and ability to estimate the probability of default.
+
+
+Model 2 — Random Forest
+```{r}
+rf_model <- rand_forest(trees = 500) %>%
+  set_engine("ranger") %>%
+  set_mode("classification") 
+```
+
+```{r}
+  rf_workflow <- workflow() %>%
+  add_recipe(credit_recipe) %>%
+  add_model(rf_model)
+```
+```{r}
+  library(ranger)
+rf_fit <- fit(rf_workflow, data = credit_train)
+```
+
+
+
+Model Evaluation
+```{r}
+log_preds <- predict(log_fit, credit_test, type = "prob") %>%
+  bind_cols(credit_test)
+
+rf_preds <- predict(rf_fit, credit_test, type = "prob") %>%
+  bind_cols(credit_test)
+```
+
+```{r}
+log_roc <- roc_curve(
+  log_preds,
+  truth = default_payment_next_month,
+  .pred_1,
+  event_level = "second"
+)
+
+autoplot(log_roc)
+```
+
+```{r}
+rf_roc  <- roc_curve(
+  rf_preds,
+  truth = default_payment_next_month, 
+  .pred_1,
+  event_level = "second"
+)
+
+autoplot(rf_roc)
+```
+
+```{r}
+roc_auc(
+  log_preds,
+  truth = default_payment_next_month,
+  .pred_1,
+  event_level = "second"
+)
+```
+
+```{r}
+roc_auc(
+  rf_preds,
+  truth = default_payment_next_month,
+  .pred_1,
+  event_level = "second"
+)
+
+```
+
+Two classification models were developed to predict credit card default: logistic regression and random forest. The models were trained using the training dataset and evaluated using the test dataset. Model performance was assessed using the Receiver Operating Characteristic (ROC) curve and the Area Under the Curve (AUC).
+
+The logistic regression model achieved an AUC value of 0.728, indicating that the model has reasonable ability to distinguish between customers who default and those who do not. The random forest model achieved a higher AUC value of 0.769, suggesting improved predictive performance compared to logistic regression.
+
+The higher AUC for the random forest model indicates that it is better able to capture complex relationships between customer characteristics and credit card default risk.
+
+# 3. Discussion and Analysis
+The exploratory data analysis identified several factors associated with credit card default. Repayment history showed the strongest relationship with default, as customers with delayed payments were more likely to default in the following month. Credit limit and payment behavior also appeared to influence default risk, with customers who made smaller payments or had lower credit limits showing higher probabilities of default.
+
+The predictive modeling results support these findings. Both logistic regression and random forest models were able to predict credit card default with moderate discriminatory performance. However, the random forest model performed better than logistic regression, achieving a higher AUC score. This improvement is likely due to the ability of random forests to capture nonlinear relationships and interactions among predictor variables.
+
+These results suggest that machine learning models can provide valuable insights for financial institutions seeking to identify high-risk customers and manage credit card lending risk more effectively.
+
+
+# 4. Conclusions
+
+The objective of this study was to identify factors associated with credit card default and develop predictive models to estimate default risk. Using the Credit Card Default dataset, exploratory data analysis revealed that repayment history, credit limits, and payment behavior are important indicators of default.
+
+The predictive modeling analysis demonstrated that both logistic regression and random forest models can be used to estimate the probability of credit card default. Among the models evaluated, the random forest model achieved better predictive performance, with an AUC of 0.769, compared to 0.728 for logistic regression.
+
+These findings suggest that repayment behavior and financial characteristics are key drivers of credit card default risk. Financial institutions can use predictive models such as random forests to improve risk assessment and make more informed lending decisions. Future work could explore additional modeling techniques and feature engineering approaches to further improve predictive accuracy.
+
+# 5. Appendix
+
+## Model Performance Summary
+
+Logistic Regression AUC: 0.728  
+Random Forest AUC: 0.769  
+
+These results indicate that the Random Forest model provides stronger predictive performance in identifying credit card default risk.
+
+## Reproducibility
+
+All analysis, data preprocessing, model training, and evaluation were conducted using R and the tidymodels framework. The complete R code used for this analysis is included within the R Markdown document.
