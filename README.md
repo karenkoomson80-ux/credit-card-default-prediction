@@ -139,6 +139,36 @@ Customers who defaulted tended to make smaller payments, suggesting that payment
 
 Random Forest demonstrated stronger discriminatory performance than Logistic Regression on the held-out test dataset.
 
+## Selected Visualizations
+
+### Default Rate by Repayment Status
+
+![Repayment Status](repayment-status.png)
+
+### Credit Limit Distribution by Default Status
+
+![Credit Limit](credit-limit.png)
+
+### Payment Amount vs. Default
+
+![Payment Amount](payment-amount.png)
+
+## Model Evaluation Visualizations
+
+### Logistic Regression — ROC Curve
+
+![Logistic Regression ROC](logistic-regression-roc.png)
+
+**ROC-AUC: 0.728**
+
+### Random Forest — ROC Curve
+
+![Random Forest ROC](random-forest-roc.png)
+
+**ROC-AUC: 0.769**
+
+Random Forest demonstrated stronger discriminatory performance on the held-out test dataset, achieving an absolute ROC-AUC improvement of 0.041 over Logistic Regression.
+
 ## Business Applications
 
 The findings demonstrate potential applications in:
